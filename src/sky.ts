@@ -4,6 +4,8 @@
 import { Body, HelioVector, type AstroTime } from 'astronomy-engine';
 
 export const AU_KM = 149_597_870.7;
+/** 黄道傾斜角。J2000 赤道座標と黄道座標を行き来するのに使う */
+export const OBLIQUITY = (23.4392911 * Math.PI) / 180;
 
 export type Vec3 = { x: number; y: number; z: number };
 
@@ -104,6 +106,44 @@ export function computeSky(observer: Vec3, time: Date | AstroTime): SkyObject[] 
   }
 
   return out;
+}
+
+/** 黄道座標 → J2000赤道座標。出題（黄道面の上に落とす）で使う */
+export function eclipticToEquatorial(x: number, y: number, z: number): Vec3 {
+  return {
+    x,
+    y: y * Math.cos(OBLIQUITY) - z * Math.sin(OBLIQUITY),
+    z: y * Math.sin(OBLIQUITY) + z * Math.cos(OBLIQUITY),
+  };
+}
+
+/** J2000赤道座標 → 黄道座標。上から見たマップを描くのに使う */
+export function equatorialToEcliptic(x: number, y: number, z: number): Vec3 {
+  return {
+    x,
+    y: y * Math.cos(OBLIQUITY) + z * Math.sin(OBLIQUITY),
+    z: -y * Math.sin(OBLIQUITY) + z * Math.cos(OBLIQUITY),
+  };
+}
+
+/** 上から見たマップに置く1天体分 */
+export type MapBody = {
+  name: string;
+  color: string;
+  /** 黄道面上の位置（AU） */
+  x: number;
+  y: number;
+  /** 太陽からの距離（AU）＝軌道円の半径として描く */
+  r: number;
+};
+
+/** その日付の惑星の位置を、黄道面を上から見た平面座標で返す */
+export function planetMapPositions(time: Date | AstroTime): MapBody[] {
+  return PLANETS.map((p) => {
+    const h = HelioVector(p.body, time);
+    const e = equatorialToEcliptic(h.x, h.y, h.z);
+    return { name: p.name, color: p.color, x: e.x, y: e.y, r: Math.hypot(e.x, e.y) };
+  });
 }
 
 /** 太陽からの距離（AU）。答え合わせと、太陽の明るさから逆算する遊びの両方で使う */
