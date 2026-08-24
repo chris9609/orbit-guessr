@@ -1,0 +1,44 @@
+# main に入ったものを GitHub Pages に出す。
+# 静的サイトなので、ビルドした dist をそのまま置くだけで動く。
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # 手動でも回せるようにしておく
+
+# deploy-pages が要求する権限
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 連続で push したとき、古いデプロイを打ち切って最新だけ通す
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build # tsc の型チェックも通る。落ちたらデプロイされない
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

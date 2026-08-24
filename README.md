@@ -119,6 +119,12 @@ scripts/build-stars.mjs   HYG から肉眼星を抜き出す
 
 観測者の位置は `observer` ひとつに集約してある。「移動」を作るときはこのベクトルを書き換えるだけで済む。
 
+## デプロイ
+
+`main` に入ると GitHub Actions がビルドして GitHub Pages に出す（`.github/workflows/deploy.yml`）。
+`vite.config.ts` の `base: './'` でサブパス配信に対応しているので、
+`https://<user>.github.io/orbit-guessr/` の下でもそのまま動く。
+
 ## 出典
 
 - 天体暦: astronomy-engine (MIT)
