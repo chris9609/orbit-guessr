@@ -1,5 +1,5 @@
 // Orbit Guessr v1 ---------------------------------------------------------
-// 太陽系のどこか一点に放り出されて、その場から動かずに空を見回すだけの状態。
+// 太陽系のどこか一点に放り出されて、空を見回しながら黄道面の上を歩き回れる。
 // 実スケールなので惑星はほとんど点にしか見えない。見分けるには時間を動かす
 // ―― 動くのが惑星、動かないのが恒星。それが「惑う星」の名前の由来そのもの。
 import * as THREE from 'three';
@@ -39,7 +39,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.1, SKY_RADIUS * 4);
 // カメラは原点から動かない。天体はすべて天球（半径 SKY_RADIUS）の上に置く。
-// 「移動」を作るときは observer を書き換えるだけで済むようにしてある。
+// 「移動」は observer を書き換えるだけ。空は毎フレーム observer から計算し直す。
 
 const tex = glowTexture();
 const bodyViews = new Map<string, BodyView>();
@@ -61,6 +61,8 @@ let totalScore = 0;
 let phase: 'guess' | 'reveal' | 'end' = 'guess';
 
 let observer = randomObserver();
+/** 放り出された地点。答え合わせはここに対して行う（歩き回っても正解は動かない） */
+let startObserver = observer;
 let baseDate = randomDate();
 let dayOffset = 0;   // スライダーでずらす日数（プレイヤーが前後に振る分）
 let elapsedDays = 0; // 放り出されてから経った日数（勝手に進む分）
@@ -110,6 +112,43 @@ canvas.addEventListener('wheel', (e) => {
   camera.updateProjectionMatrix();
 }, { passive: false });
 
+// --- 移動 -----------------------------------------------------------------
+// 向いている方向へ一歩ずつ進む。黄道面からは浮かせない（出題と同じ理由：
+// マップで高さは答えられず、浮くと惑星が下の帯に固まって読めなくなる）。
+/** 一歩の長さ。数十歩でようやく別の惑星がかすかに見えてくる程度 */
+const STEP_AU = 0.15;
+/** 一歩にかける時間。瞬間移動だと、恒星に対して惑星がずれる様子（視差）が見えない */
+const STEP_MS = 320;
+/** 太陽に近づきすぎない／マップの外に出ない */
+const MIN_R_AU = 0.3;
+let moves = 0;
+let tween: { from: Vec3; to: Vec3; t0: number } | null = null;
+const camDir = new THREE.Vector3();
+
+function moveTo(target: Vec3, count: boolean) {
+  if (phase !== 'guess' || tween) return;
+  tween = { from: observer, to: target, t0: performance.now() };
+  if (count) moves += 1;
+}
+
+/** dir = 1 で前進、-1 で後退 */
+function step(dir: 1 | -1) {
+  camera.getWorldDirection(camDir);
+  const f = equatorialToEcliptic(camDir.x, camDir.y, camDir.z);
+  const l = Math.hypot(f.x, f.y);
+  if (l < 0.05) return; // 真上・真下を向いていると進む方向が決まらない
+  const o = equatorialToEcliptic(observer.x, observer.y, observer.z);
+  let x = o.x + (f.x / l) * STEP_AU * dir;
+  let y = o.y + (f.y / l) * STEP_AU * dir;
+  const r = Math.hypot(x, y);
+  const clamped = Math.max(MIN_R_AU, Math.min(MAP_MAX_AU, r));
+  x *= clamped / r;
+  y *= clamped / r;
+  moveTo(eclipticToEquatorial(x, y, 0), true);
+}
+
+const backToStart = () => moveTo(startObserver, false);
+
 // --- HUD ------------------------------------------------------------------
 const clock = document.createElement('div');
 clock.className = 'panel';
@@ -119,6 +158,21 @@ clock.innerHTML = `
   <div class="hint">動いているのが惑星・止まっているのが恒星</div>
   <input type="range" min="-365" max="365" value="0" step="1" />`;
 hud.appendChild(clock);
+
+const nav = document.createElement('div');
+nav.className = 'panel';
+nav.id = 'nav';
+nav.innerHTML = `
+  <button data-act="fwd">▲ 前進 <kbd>W</kbd></button>
+  <button data-act="back">▼ 後退 <kbd>S</kbd></button>
+  <button data-act="home">⟲ スタートへ <kbd>B</kbd></button>`;
+nav.addEventListener('click', (e) => {
+  const act = (e.target as HTMLElement).closest('button')?.dataset.act;
+  if (act === 'fwd') step(1);
+  if (act === 'back') step(-1);
+  if (act === 'home') backToStart();
+});
+hud.appendChild(nav);
 
 const info = document.createElement('div');
 info.className = 'panel';
@@ -137,13 +191,16 @@ hud.appendChild(map.root);
 
 /** 観測者の「本当の位置」を黄道面の平面座標で。答え合わせに使う */
 function truthPin() {
-  const e = equatorialToEcliptic(observer.x, observer.y, observer.z);
+  const e = equatorialToEcliptic(startObserver.x, startObserver.y, startObserver.z);
   return { x: e.x, y: e.y };
 }
 
 /** 次のラウンドへ。出題を作り直してカメラを太陽に向ける */
 function newRound() {
   observer = randomObserver();
+  startObserver = observer;
+  moves = 0;
+  tween = null;
   baseDate = randomDate();
   elapsedDays = 0;
   dayOffset = 0;
@@ -182,6 +239,11 @@ let showLabels = false;
 figure.visible = false;
 
 addEventListener('keydown', (e) => {
+  // スライダーにフォーカスがあるとき矢印キーは日付を動かす。移動と二重にしない
+  if (e.target instanceof HTMLInputElement) return;
+  if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') { e.preventDefault(); step(1); }
+  if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') { e.preventDefault(); step(-1); }
+  if (e.key === 'b' || e.key === 'B') backToStart();
   if (e.key === 'l' || e.key === 'L') showLabels = !showLabels;
   if (e.key === 'p' || e.key === 'P') figure.visible = !figure.visible;
   if (e.key === 'r' || e.key === 'R') {
@@ -216,6 +278,20 @@ function frame() {
   // 答え合わせ中は止める。動いたまま正解を見せても読み取れない
   if (phase === 'guess') elapsedDays += Math.min((now - lastTick) / 1000, 0.1) * DAYS_PER_SEC;
   lastTick = now;
+
+  if (tween) {
+    const t = Math.min(1, (now - tween.t0) / STEP_MS);
+    const k = t * t * (3 - 2 * t); // 出だしと止まりをなめらかに
+    const { from, to } = tween;
+    observer = {
+      x: from.x + (to.x - from.x) * k,
+      y: from.y + (to.y - from.y) * k,
+      z: from.z + (to.z - from.z) * k,
+    };
+    figure.place(observer);
+    if (t >= 1) tween = null;
+  }
+  nav.classList.toggle('off', phase !== 'guess');
 
   const date = currentDate();
   const sky = computeSky(observer, date);
@@ -266,10 +342,12 @@ function frame() {
   // GeoGuessr で道路標識を読むのと同じ立場にあたる。
   info.innerHTML = `
     <div class="row"><span>光度計（太陽）</span><b>${sun ? sun.mag.toFixed(1) : '—'} 等</b></div>
+    <div class="row"><span>移動</span><b>${moves} 歩</b></div>
     <div class="row"><span>見えている天体</span><b>${visibleCount}</b></div>
     <div class="row"><span>視野</span><b>${camera.fov.toFixed(0)}°</b></div>
     <div style="margin-top:8px;color:#6f778c">
-      ドラッグで見回す・ホイールでズーム・<kbd>R</kbd> で最初から
+      ドラッグで見回す・ホイールでズーム<br>
+      <kbd>W</kbd><kbd>S</kbd> で前後に移動・<kbd>B</kbd> でスタート地点へ・<kbd>R</kbd> で最初から
     </div>`;
 
   if (import.meta.env.DEV) {

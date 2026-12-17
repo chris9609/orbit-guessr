@@ -43,3 +43,12 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden;
   color: #e8eaf0; font: inherit; font-weight: 600; cursor: pointer; }
 #map button:hover:not(:disabled) { background: rgba(122,162,247,.3); }
 #map button:disabled { opacity: .35; cursor: default; }
+
+/* --- 移動ボタン -------------------------------------------------------- */
+#nav { bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; padding: 8px; }
+#nav button { padding: 7px 12px; border-radius: 7px; border: 1px solid rgba(255,255,255,.16);
+  background: rgba(255,255,255,.06); color: #e8eaf0; font: inherit; cursor: pointer; white-space: nowrap; }
+#nav button:hover { background: rgba(122,162,247,.22); }
+#nav kbd { background: rgba(255,255,255,.1); border-radius: 4px; padding: 0 4px; margin-left: 4px;
+  font: 10px ui-monospace, monospace; color: #a8b0c4; }
+#nav.off { opacity: .3; pointer-events: none; }
